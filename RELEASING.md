@@ -1,6 +1,6 @@
 # Releasing Cottontail CI
 
-Releases use exact immutable tags. Never create or move a floating `v0` tag. The initial target is `v0.1.0`; do not publish it until the checks below pass.
+Releases use exact immutable tags. Never create or move a floating `v0` tag. Publish a release only after the checks below pass.
 
 ## Choose a version
 

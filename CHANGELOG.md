@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Initial release target: **v0.1.0**. No release tag has been published yet.
+## 0.1.0 - 2026-12-20
 
 ### Fixed
 

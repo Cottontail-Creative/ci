@@ -34,7 +34,7 @@ jobs:
       budget: 90
 ```
 
-`v0.1.0` is the initial release target; it must exist before these examples can run. Sites pin an exact release tag. There is no floating `v0` tag, and published tags never move. With the shared Renovate preset installed, sites receive reviewable workflow-version updates:
+Sites pin an exact release tag, as shown with `v0.1.0` above. There is no floating `v0` tag, and published tags never move. With the shared Renovate preset installed, sites receive reviewable workflow-version updates:
 
 ```json
 {
@@ -101,4 +101,4 @@ The repository's `lint.yml` runs actionlint **1.7.12** on every push and pull re
 actionlint .github/workflows/*.yml
 ```
 
-This checks workflow structure, expressions, and embedded shell where ShellCheck is available. It does not execute the reusable workflows. Both consumer templates must run the candidate workflow revision before a release; see [RELEASING.md](RELEASING.md). Consumer validation is pending for the initial release.
+This checks workflow structure, expressions, and embedded shell where ShellCheck is available. It does not execute the reusable workflows. Both consumer templates must run the candidate workflow revision before a release; see [RELEASING.md](RELEASING.md).
