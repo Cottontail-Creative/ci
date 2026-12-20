@@ -1,0 +1,171 @@
+name: Statamic CI
+
+on:
+  workflow_call:
+    inputs:
+      budget:
+        description: Minimum Unlighthouse score (1–100).
+        type: number
+        default: 90
+      php-version:
+        description: PHP version (8.4 or newer, compatible with the caller lockfile).
+        type: string
+        default: '8.4'
+      unlighthouse:
+        description: Audit the production site with Unlighthouse.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        site-env: [preview, production]
+    defaults:
+      run:
+        shell: bash
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      APP_URL: http://127.0.0.1:8000
+      SITE_ENV: ${{ matrix.site-env }}
+      CP_ENABLED: 'false'
+      STATAMIC_PRO_ENABLED: 'false'
+      STATAMIC_STATIC_CACHING_STRATEGY: full
+      CACHE_STORE: file
+      SESSION_DRIVER: file
+      QUEUE_CONNECTION: sync
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      MAIL_MAILER: log
+      BUDGET: ${{ inputs.budget }}
+    steps:
+      - name: Check out caller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ inputs.php-version }}
+          extensions: bcmath, ctype, curl, dom, exif, fileinfo, gd, intl, mbstring, pdo_sqlite, sqlite3, xml, zip
+          tools: composer:v2
+          coverage: none
+      - name: Prepare test environment
+        run: |
+          php -r 'if (version_compare(PHP_VERSION, "8.4.0", "<")) { fwrite(STDERR, "PHP 8.4 or newer is required\n"); exit(1); }'
+          app_key="$(php -r 'echo "base64:".base64_encode(random_bytes(32));')"
+          echo "::add-mask::$app_key"
+          echo "APP_KEY=$app_key" >> "$GITHUB_ENV"
+          mkdir -p storage/framework/{cache/data,sessions,views} storage/logs bootstrap/cache
+      - name: Install PHP dependencies
+        run: composer install --prefer-dist --no-progress --no-interaction
+      - name: Audit PHP dependencies
+        run: composer audit --no-interaction
+      - name: Check formatting
+        run: vendor/bin/pint --test
+      - name: Verify Pest 5
+        run: |
+          composer show pestphp/pest --format=json | php -r '$pest = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR); if (!preg_match("/^v?5\\./", $pest["versions"][0] ?? "")) { fwrite(STDERR, "The caller must install Pest 5\n"); exit(1); }'
+      - name: Resolve Node version file
+        id: node
+        run: |
+          if [[ -f .nvmrc ]]; then
+            echo 'file=.nvmrc' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '12'
+          run_install: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ steps.node.outputs.file }}
+          node-version: ${{ steps.node.outputs.file == '' && '24' || '' }}
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Validate budget
+        run: |
+          node --input-type=module -e 'const n = Number(process.env.BUDGET); if (!Number.isFinite(n) || n < 1 || n > 100) throw new Error("budget must be between 1 and 100");'
+      - name: Build frontend assets
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Run Pest
+        run: vendor/bin/pest
+      - name: Warm and verify static cache, then audit
+        env:
+          RUN_UNLIGHTHOUSE: ${{ inputs.unlighthouse && matrix.site-env == 'production' }}
+        run: |
+          php artisan config:clear
+          php please static:clear
+          php please stache:warm
+          php artisan serve --host=127.0.0.1 --port=8000 --no-reload > "$RUNNER_TEMP/statamic-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          ready=false
+          for attempt in {1..30}; do
+            if curl --fail --silent "$APP_URL/" > /dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" != true ]]; then
+            cat "$RUNNER_TEMP/statamic-server.log"
+            exit 1
+          fi
+          php please static:warm --no-interaction
+          python3 - <<'PY'
+          import os
+          import re
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          class Head(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.in_head = False
+                  self.robots = set()
+              def handle_starttag(self, tag, attrs):
+                  if tag == 'head':
+                      self.in_head = True
+                  attrs = dict(attrs)
+                  if self.in_head and tag == 'meta' and (attrs.get('name') or '').lower() == 'robots':
+                      self.robots.update(re.split(r'[\s,]+', (attrs.get('content') or '').lower()))
+              def handle_endtag(self, tag):
+                  if tag == 'head':
+                      self.in_head = False
+
+          pages = list(Path('public/static').rglob('*.html'))
+          if not pages:
+              raise SystemExit('Static warm produced no public/static HTML files')
+          if os.environ['SITE_ENV'] != 'production':
+              if Path('public/robots.txt').exists():
+                  raise SystemExit('public/robots.txt shadows the preview robots route')
+              for page in pages:
+                  head = Head()
+                  head.feed(page.read_text())
+                  if not {'noindex', 'nofollow'} <= head.robots:
+                      raise SystemExit(f'Cached preview is indexable: {page}')
+              with urlopen(os.environ['APP_URL'] + '/robots.txt', timeout=10) as response:
+                  robots = response.read().decode()
+              directives = [line.split('#', 1)[0].strip().lower() for line in robots.splitlines()]
+              if directives != ['user-agent: *', 'disallow: /']:
+                  # Whitespace and empty lines are harmless; crawler exceptions are not.
+                  normalized = [re.sub(r'\s*:\s*', ':', line) for line in directives if line]
+                  if normalized != ['user-agent:*', 'disallow:/']:
+                      raise SystemExit('Preview robots route must disallow all crawling')
+          print(f'Checked {len(pages)} cached HTML pages; SITE_ENV={os.environ["SITE_ENV"]}')
+          PY
+          if [[ "$RUN_UNLIGHTHOUSE" == true ]]; then
+            npx --yes unlighthouse-ci@0.20.0 --site "$APP_URL" --budget "$BUDGET"
+          fi
