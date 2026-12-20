@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-20
+
+- Verify astro-kit Workers redirects in every Astro environment and mirror build: require generated output, compare CSV sources/statuses, enforce uniqueness and Workers limits, and retain destination checks with explicit splat handling.
+- Reject site-owned public redirects, redirect-source HTML and meta refreshes to redirect targets.
+- Prepared only; hosted consumer validation and tagging remain release gates.
+
 ## 0.1.0 - 2026-12-20
 
 ### Fixed

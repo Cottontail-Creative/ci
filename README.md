@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   ci:
-    uses: Cottontail-Creative/ci/.github/workflows/astro.yml@v0.1.0
+    uses: Cottontail-Creative/ci/.github/workflows/astro.yml@v0.2.0
     with:
       budget: 90
 ```
@@ -29,7 +29,7 @@ For a Statamic site, use the same triggers and permissions with this job:
 ```yaml
 jobs:
   ci:
-    uses: Cottontail-Creative/ci/.github/workflows/statamic.yml@v0.1.0
+    uses: Cottontail-Creative/ci/.github/workflows/statamic.yml@v0.2.0
     with:
       budget: 90
 ```
@@ -65,7 +65,7 @@ The output checks require:
 - Production robots that do not disallow all crawling, and a nonempty sitemap for Astro sites. Every `<loc>` in `sitemap*.xml` must resolve to a file in `dist/`, including sitemap-index references. Directory `index.html` and flat `.html` routes are supported. Sites with a `mirror/` directory may omit a sitemap; any sitemap they emit is still checked.
 - If present, a valid `redirects.csv` with no header and 2–7 columns in this order: `source,target,status,preserve_query_string,include_subdomains,subpath_matching,preserve_path_suffix`. Trailing columns may be omitted. Sources use `host/path` without a scheme, credentials, port, query, fragment, or literal path brackets. Targets must be absolute HTTP(S) URLs without credentials, including same-site targets. URLs cannot contain raw whitespace, control characters, or backslashes. Status is empty or 301/302/307/308; flags are empty or uppercase `TRUE`/`FALSE`. Normalized duplicate sources, direct self-redirects, and target queries combined with `preserve_query_string=TRUE` fail. Quoted CSV fields, doubled quotes, BOM, CRLF, and blank lines are supported. Same-site targets, identified by sitemap and redirect-source hosts, must exist in `dist/`; other hosts are external. These rules match astro-kit's redirect format.
 
-The production audit serves `dist/` on port 4321 and runs `unlighthouse-ci@0.20.0` with the input budget. The workflow checks redirect targets but does not apply HTTP redirects; Astro's static redirect output is a meta refresh.
+The production audit serves `dist/` on port 4321 and runs `unlighthouse-ci@0.20.0` with the input budget. The workflow validates Workers static-assets redirects but the local audit server does not execute them.
 
 ## Statamic inputs
 
@@ -102,3 +102,16 @@ actionlint .github/workflows/*.yml
 ```
 
 This checks workflow structure, expressions, and embedded shell where ShellCheck is available. It does not execute the reusable workflows. Both consumer templates must run the candidate workflow revision before a release; see [RELEASING.md](RELEASING.md).
+
+### Workers redirects (ci v0.2.0, prepared)
+
+With astro-kit 0.2.0, every environment, including mirrors, must emit
+`dist/_redirects` when `redirects.csv` exists (even when empty).
+CI structurally compares expanded CSV sources and statuses, rejects extra or
+duplicate rules, and enforces 2,000 static rules, 100 dynamic rules, and 1,000
+characters per line. It rejects `public/_redirects`, HTML at redirect sources
+(including wildcard sources), and meta refreshes pointing at redirect targets.
+Local destinations must exist; emitted `:splat` destinations are skipped with
+an explicit log note while the CSV destination prefix still must exist.
+This is a structural check, not a second implementation of the kit's mapper.
+Tagging and hosted consumer validation remain pending; see RELEASING.md.

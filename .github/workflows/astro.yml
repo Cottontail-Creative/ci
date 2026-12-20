@@ -102,7 +102,7 @@ jobs:
           import xml.etree.ElementTree as ET
           from html.parser import HTMLParser
           from pathlib import Path
-          from urllib.parse import unquote, urlsplit
+          from urllib.parse import unquote, urlsplit, urljoin
 
           dist = Path('dist').resolve()
           production = os.environ.get('SITE_ENV') == 'production'
@@ -181,6 +181,8 @@ jobs:
           if not production:
               require(not page_urls, 'Preview sitemap exposes page URLs')
 
+          require(not Path('public/_redirects').exists() and not Path('public/_redirects').is_symlink(),
+                  'Remove public/_redirects; redirects.csv owns Workers redirects')
           redirects_path = Path('redirects.csv')
           if redirects_path.is_file():
               # Match csv-parse's trim behavior: trim unquoted fields only, preserve
@@ -235,11 +237,80 @@ jobs:
             require(!(flags[0] === 'TRUE' && to.search), fail('target query conflicts with preserve_query_string=TRUE'));
             require(!(from.host === to.host && from.pathname === to.pathname && !to.search && !to.hash),
               fail('source and target would redirect to the same URL path'));
-            return { sourceHost: from.host, targetHost: to.host, target: to.href };
+            return { sourceHost: from.host, source: from.pathname, subpath: flags[2] === 'TRUE',
+              status: status || '301', targetHost: to.host, target: to.href };
           });
           process.stdout.write(JSON.stringify(records));
           '''], input=json.dumps(rows), text=True, stdout=subprocess.PIPE, check=True)
               records = json.loads(validated.stdout)
+              rules_path = dist / '_redirects'
+              require(rules_path.is_file(), 'Missing dist/_redirects')
+              expected = {}
+              for record in records:
+                  source = record['source']
+                  sources = ([source] if not record['subpath'] or not source.endswith('/') else [])
+                  if record['subpath']:
+                      sources.append(source.rstrip('/') + '/*')
+                  for source in sources:
+                      require(source not in expected, f'Duplicate CSV rule source: {source}')
+                      expected[source] = record['status']
+              rules = {}
+              dynamic = 0
+              for line in rules_path.read_text().splitlines():
+                  require(len(line) <= 1000, 'Workers redirect line exceeds 1,000 characters')
+                  if not line.strip() or line.lstrip().startswith('#'):
+                      continue
+                  parts = line.split()
+                  require(len(parts) == 3, f'Invalid Workers redirect rule: {line}')
+                  source, target, status = parts
+                  require(source not in rules, f'Duplicate Workers rule source: {source}')
+                  rules[source] = (target, status)
+                  dynamic += int('*' in source or ':' in source)
+              require(dynamic <= 100 and len(rules) - dynamic <= 2000, 'Workers redirect rule limit exceeded')
+              require({source: value[1] for source, value in rules.items()} == expected,
+                      'Workers rules do not match CSV sources/statuses')
+
+              def matches(source, path):
+                  source, path = unquote(source), unquote(path)
+                  if source.endswith('*'):
+                      prefix = source[:-1]
+                      return path.startswith(prefix) or path.rstrip('/') == prefix.rstrip('/')
+                  return path.rstrip('/') == source.rstrip('/')
+
+              class Refresh(HTMLParser):
+                  def __init__(self):
+                      super().__init__()
+                      self.targets = []
+                  def handle_starttag(self, tag, attrs):
+                      attrs = dict(attrs)
+                      if tag == 'meta' and (attrs.get('http-equiv') or '').lower() == 'refresh':
+                          match = re.search(r'url\s*=\s*(.*)', attrs.get('content') or '', re.I)
+                          if match:
+                              self.targets.append(match.group(1).strip().strip("\"'"))
+
+              targets = [record['target'] for record in records] + [value[0] for value in rules.values()]
+              # Include extensionless mirror HTML in redirect checks.
+              for page in (p for p in dist.rglob('*') if p.is_file()):
+                  text = page.read_bytes().decode('utf-8', errors='replace')
+                  if page not in pages and not re.search(r'<(?:!doctype\s+html|html|head)\b', text, re.I):
+                      continue
+                  path = '/' + page.relative_to(dist).as_posix()
+                  paths = {path, re.sub(r'\.html?$', '', path, flags=re.I),
+                           re.sub(r'/index\.html?$', '/', path, flags=re.I)}
+                  require(not any(matches(source, candidate) for source in rules for candidate in paths),
+                          f'HTML page shadows redirect source: {page}')
+                  refresh = Refresh()
+                  refresh.feed(text)
+                  for target in refresh.targets:
+                      resolved = urljoin('https://example.invalid' + path, target)
+                      require(not any(matches(urlsplit(destination).path.replace(':splat', '*'),
+                                              urlsplit(resolved).path) for destination in targets),
+                              f'Meta refresh points at redirect target: {page}')
+              for target, _ in rules.values():
+                  if ':splat' in target:
+                      print(f'Skipping dynamic destination existence check: {target} (:splat)')
+                  elif target.startswith('/'):
+                      require(route_exists(target), f'Redirect target missing from dist: {target}')
               site_hosts.update(record['sourceHost'] for record in records)
               for record in records:
                   if record['targetHost'] in site_hosts:
