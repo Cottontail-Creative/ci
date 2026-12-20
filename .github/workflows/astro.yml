@@ -25,12 +25,13 @@ permissions:
 
 jobs:
   build:
+    name: Astro (SITE_ENV=${{ matrix.site-env }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        site-env: [preview, production]
+        site-env: [unset, preview, production]
     defaults:
       run:
         shell: bash
@@ -87,9 +88,12 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
       - name: Build
-        run: pnpm build
+        run: |
+          if [[ "$SITE_ENV" == unset ]]; then unset SITE_ENV; fi
+          pnpm build
       - name: Check sitemap, redirects, and indexing protection
         run: |
+          if [[ "$SITE_ENV" == unset ]]; then unset SITE_ENV; fi
           python3 - <<'PY'
           import json
           import os
@@ -101,7 +105,7 @@ jobs:
           from urllib.parse import unquote, urlsplit
 
           dist = Path('dist').resolve()
-          production = os.environ['SITE_ENV'] == 'production'
+          production = os.environ.get('SITE_ENV') == 'production'
 
           def require(condition, message):
               if not condition:
@@ -128,11 +132,11 @@ jobs:
                   if tag == 'head':
                       self.in_head = False
 
-          pages = list(dist.rglob('*.html'))
+          pages = [page for page in dist.rglob('*') if page.is_file() and page.suffix.lower() in ('.html', '.htm')]
           require(pages, 'Build produced no HTML pages')
           for page in pages:
               head = Head()
-              head.feed(page.read_text())
+              head.feed(page.read_bytes().decode('utf-8', errors='replace'))
               if not production:
                   require({'noindex', 'nofollow'} <= head.robots, f'Preview is indexable: {page}')
 
@@ -240,7 +244,7 @@ jobs:
               for record in records:
                   if record['targetHost'] in site_hosts:
                       require(route_exists(record['target']), f'Redirect target missing from dist: {record["target"]}')
-          print(f'Checked {len(pages)} HTML pages, {len(page_urls)} sitemap URLs; SITE_ENV={os.environ["SITE_ENV"]}')
+          print(f'Checked {len(pages)} HTML pages, {len(page_urls)} sitemap URLs; SITE_ENV={os.environ.get("SITE_ENV", "unset")}')
           PY
       - name: Audit production build
         if: inputs.unlighthouse && matrix.site-env == 'production'

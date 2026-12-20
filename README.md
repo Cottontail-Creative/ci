@@ -52,7 +52,7 @@ jobs:
 | `unlighthouse` | boolean | `true` | Run the production audit. `false` skips only the audit. |
 | `working-directory` | string | `'.'` | Site directory relative to the caller repository root. |
 
-The workflow uses the site's `.nvmrc`, then the caller repository root's `.nvmrc`, then `node-version`. It installs the pnpm version declared in the site's `package.json` `packageManager` field, falling back to pnpm 12 when no pnpm declaration exists. The manifest is resolved under `working-directory`. It restores the pnpm cache, installs with `--frozen-lockfile`, and runs `pnpm build` separately with `SITE_ENV=preview` and `SITE_ENV=production`.
+The workflow uses the site's `.nvmrc`, then the caller repository root's `.nvmrc`, then `node-version`. It installs the pnpm version declared in the site's `package.json` `packageManager` field, falling back to pnpm 12 when no pnpm declaration exists. The manifest is resolved under `working-directory`. It restores the pnpm cache, installs with `--frozen-lockfile`, and runs `pnpm build` separately with `SITE_ENV` unset, `SITE_ENV=preview`, and `SITE_ENV=production`. The unset case removes the variable from the build and check processes to match Laravel Cloud previews.
 
 Sites SHOULD pin `packageManager` to `pnpm@<exact>` in `package.json` so local development and CI use the same version. Both workflows leave the action's `version` input empty when this field declares pnpm, allowing [pnpm/action-setup](https://github.com/pnpm/action-setup/tree/v6.1.1#inputs) to use the caller's pin without a conflicting version input.
 
@@ -60,8 +60,8 @@ The caller must commit `package.json`, `pnpm-lock.yaml`, and preferably `.nvmrc`
 
 The output checks require:
 
-- HTML output and `dist/robots.txt` in both builds.
-- Preview HTML with `noindex, nofollow` in the head, robots disallowing all crawling without crawler exceptions, and no page URLs in preview sitemaps.
+- HTML output (`.html` and `.htm`, case-insensitive) and `dist/robots.txt` in all three builds. HTML is decoded as UTF-8 with replacement for invalid bytes so legacy mirror encodings still receive indexing checks.
+- Both unset and explicit preview HTML with `noindex, nofollow` in the head, robots disallowing all crawling without crawler exceptions, and no page URLs in preview sitemaps. Empty `<urlset/>` sitemaps are accepted, including those emitted by mirror previews.
 - Production robots that do not disallow all crawling, and a nonempty sitemap for Astro sites. Every `<loc>` in `sitemap*.xml` must resolve to a file in `dist/`, including sitemap-index references. Directory `index.html` and flat `.html` routes are supported. Sites with a `mirror/` directory may omit a sitemap; any sitemap they emit is still checked.
 - If present, a valid `redirects.csv` with no header and 2–7 columns in this order: `source,target,status,preserve_query_string,include_subdomains,subpath_matching,preserve_path_suffix`. Trailing columns may be omitted. Sources use `host/path` without a scheme, credentials, port, query, fragment, or literal path brackets. Targets must be absolute HTTP(S) URLs without credentials, including same-site targets. URLs cannot contain raw whitespace, control characters, or backslashes. Status is empty or 301/302/307/308; flags are empty or uppercase `TRUE`/`FALSE`. Normalized duplicate sources, direct self-redirects, and target queries combined with `preserve_query_string=TRUE` fail. Quoted CSV fields, doubled quotes, BOM, CRLF, and blank lines are supported. Same-site targets, identified by sitemap and redirect-source hosts, must exist in `dist/`; other hosts are external. These rules match astro-kit's redirect format.
 
