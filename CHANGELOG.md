@@ -4,6 +4,10 @@
 
 Initial release target: **v0.1.0**. No release tag has been published yet.
 
+### Fixed
+
+- Align Astro redirect validation with astro-kit's Bulk Redirects contract: require absolute HTTP(S) targets, validate source URLs and normalized duplicates, and reject self-redirects and conflicting query flags while retaining same-site `dist/` checks.
+
 ### Added
 
 - Reusable Astro workflow with caller `.nvmrc` support, pnpm 12, preview and production builds, sitemap and redirect-target validation, and preview indexing checks.

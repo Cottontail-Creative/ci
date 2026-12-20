@@ -76,9 +76,10 @@ jobs:
       - name: Check sitemap, redirects, and indexing protection
         run: |
           python3 - <<'PY'
-          import csv
+          import json
           import os
           import re
+          import subprocess
           import xml.etree.ElementTree as ET
           from html.parser import HTMLParser
           from pathlib import Path
@@ -163,29 +164,67 @@ jobs:
 
           redirects_path = Path('redirects.csv')
           if redirects_path.is_file():
-              with redirects_path.open(newline='') as handle:
-                  rows = [row for row in csv.reader(handle, strict=True) if row]
-              sources, targets = set(), []
-              for row in rows:
-                  require(2 <= len(row) <= 7, f'Invalid redirect column count: {row}')
-                  source, target = (value.strip() for value in row[:2])
-                  source_url = urlsplit('https://' + source)
-                  require('://' not in source and source_url.hostname and '/' in source
-                          and not source_url.query and not source_url.fragment,
-                          f'Invalid redirect source: {source}')
-                  require(source not in sources, f'Duplicate redirect source: {source}')
-                  sources.add(source)
-                  site_hosts.add(source_url.netloc.lower())
-                  require(target and (target.startswith('/') or urlsplit(target).scheme in ('http', 'https')),
-                          f'Invalid redirect target: {target}')
-                  require(len(row) < 3 or row[2].strip() in ('', '301', '302', '307', '308'),
-                          f'Invalid redirect status: {row}')
-                  require(all(v.strip() in ('', 'TRUE', 'FALSE') for v in row[3:]),
-                          f'Invalid redirect boolean: {row}')
-                  targets.append(target)
-              for target in targets:
-                  if not urlsplit(target).netloc or urlsplit(target).netloc.lower() in site_hosts:
-                      require(route_exists(target), f'Redirect target missing from dist: {target}')
+              # Match csv-parse's trim behavior: trim unquoted fields only, preserve
+              # quoted whitespace, support doubled quotes/BOM/CRLF and blank lines.
+              csv = redirects_path.read_text(encoding='utf-8-sig')
+              field = re.compile(r'[ \t\f]*(?:"((?:[^"]|"")*)"[ \t\f]*|([^",\r\n]*))(?=,|\r?\n|$)')
+              rows, row, offset = [], [], 0
+              while offset < len(csv):
+                  match = field.match(csv, offset)
+                  require(match is not None, f'Invalid redirects.csv near character {offset}')
+                  quoted, plain = match.groups()
+                  value = quoted.replace('""', '"') if quoted is not None else plain.strip(' \t\f')
+                  end = match.end()
+                  if csv[end:end + 1] == ',':
+                      row.append(value)
+                      offset = end + 1
+                      if offset == len(csv):
+                          rows.append(row + [''])
+                  else:
+                      if row or value or quoted is not None:
+                          rows.append(row + [value])
+                      row = []
+                      offset = end + (2 if csv[end:end + 2] == '\r\n' else 1)
+              # Use WHATWG URL normalization, as astro-kit does, rather than
+              # urllib's different handling of hosts, dot segments and default ports.
+              validated = subprocess.run(['node', '--input-type=module', '-e', r'''
+          import { readFileSync } from 'node:fs';
+          const rows = JSON.parse(readFileSync(0, 'utf8'));
+          const seen = new Set();
+          const require = (condition, message) => { if (!condition) throw new Error(message); };
+          const records = rows.map((fields, index) => {
+            const fail = message => `redirects.csv record ${index + 1}: ${message}`;
+            require(fields.length >= 2 && fields.length <= 7, fail('expected 2–7 columns and no header'));
+            const [source, target, status = '', ...flags] = fields;
+            require(/^[^/]+\//.test(source) && !source.includes('://') && !/[?#\\\s\u0000-\u001f\u007f]/.test(source),
+              fail('source must be host/path without scheme, query, fragment or whitespace'));
+            const from = new URL(`https://${source}`);
+            const authority = source.slice(0, source.indexOf('/')).replace(/^\[[^\]]+\]/, '');
+            require(from.hostname && !from.username && !from.password && !authority.includes(':'),
+              fail('source must not contain credentials or a port'));
+            require(!/[\[\]]/.test(from.pathname), fail('encode literal brackets in source paths'));
+            require(/^https?:\/\//i.test(target) && !/[\\\s\u0000-\u001f\u007f]/.test(target),
+              fail('target must be an absolute HTTP(S) URL without whitespace'));
+            const to = new URL(target);
+            require(to.hostname && !to.username && !to.password, fail('target must have a host and no credentials'));
+            const key = from.host + from.pathname;
+            require(!seen.has(key), fail(`duplicate source ${source}`));
+            seen.add(key);
+            require(['', '301', '302', '307', '308'].includes(status), fail('invalid status'));
+            require(flags.every(flag => ['', 'TRUE', 'FALSE'].includes(flag)), fail('invalid boolean'));
+            // Column order: preserve query, include subdomains, subpath matching, preserve path suffix.
+            require(!(flags[0] === 'TRUE' && to.search), fail('target query conflicts with preserve_query_string=TRUE'));
+            require(!(from.host === to.host && from.pathname === to.pathname && !to.search && !to.hash),
+              fail('source and target would redirect to the same URL path'));
+            return { sourceHost: from.host, targetHost: to.host, target: to.href };
+          });
+          process.stdout.write(JSON.stringify(records));
+          '''], input=json.dumps(rows), text=True, stdout=subprocess.PIPE, check=True)
+              records = json.loads(validated.stdout)
+              site_hosts.update(record['sourceHost'] for record in records)
+              for record in records:
+                  if record['targetHost'] in site_hosts:
+                      require(route_exists(record['target']), f'Redirect target missing from dist: {record["target"]}')
           print(f'Checked {len(pages)} HTML pages, {len(page_urls)} sitemap URLs; SITE_ENV={os.environ["SITE_ENV"]}')
           PY
       - name: Audit production build
