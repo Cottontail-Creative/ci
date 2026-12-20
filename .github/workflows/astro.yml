@@ -1,0 +1,209 @@
+name: Astro CI
+
+on:
+  workflow_call:
+    inputs:
+      budget:
+        description: Minimum Unlighthouse score (1–100).
+        type: number
+        default: 90
+      node-version:
+        description: Node fallback when the caller has no .nvmrc.
+        type: string
+        default: '24'
+      unlighthouse:
+        description: Audit the production build with Unlighthouse.
+        type: boolean
+        default: true
+      working-directory:
+        description: Site directory relative to the caller repository root.
+        type: string
+        default: '.'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        site-env: [preview, production]
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      SITE_ENV: ${{ matrix.site-env }}
+      BUDGET: ${{ inputs.budget }}
+    steps:
+      - name: Check out caller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve Node version file
+        id: node
+        env:
+          SITE_DIRECTORY: ${{ inputs.working-directory }}
+        run: |
+          if [[ -f .nvmrc ]]; then
+            echo "file=$SITE_DIRECTORY/.nvmrc" >> "$GITHUB_OUTPUT"
+          elif [[ -f "$GITHUB_WORKSPACE/.nvmrc" ]]; then
+            echo 'file=.nvmrc' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '12'
+          package_json_file: ${{ inputs.working-directory }}/package.json
+          run_install: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ steps.node.outputs.file }}
+          node-version: ${{ steps.node.outputs.file == '' && inputs.node-version || '' }}
+          cache: pnpm
+          cache-dependency-path: ${{ inputs.working-directory }}/pnpm-lock.yaml
+      - name: Validate budget
+        run: |
+          node --input-type=module -e 'const n = Number(process.env.BUDGET); if (!Number.isFinite(n) || n < 1 || n > 100) throw new Error("budget must be between 1 and 100");'
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Check sitemap, redirects, and indexing protection
+        run: |
+          python3 - <<'PY'
+          import csv
+          import os
+          import re
+          import xml.etree.ElementTree as ET
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import unquote, urlsplit
+
+          dist = Path('dist').resolve()
+          production = os.environ['SITE_ENV'] == 'production'
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def route_exists(url):
+              path = unquote(urlsplit(url).path).lstrip('/')
+              base = (dist / path).resolve()
+              require(base.is_relative_to(dist), f'Route escapes dist: {url}')
+              return any(p.is_file() for p in (base, base / 'index.html', Path(str(base) + '.html')))
+
+          class Head(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.in_head = False
+                  self.robots = set()
+              def handle_starttag(self, tag, attrs):
+                  if tag == 'head':
+                      self.in_head = True
+                  attrs = dict(attrs)
+                  if self.in_head and tag == 'meta' and (attrs.get('name') or '').lower() == 'robots':
+                      self.robots.update(re.split(r'[\s,]+', (attrs.get('content') or '').lower()))
+              def handle_endtag(self, tag):
+                  if tag == 'head':
+                      self.in_head = False
+
+          pages = list(dist.rglob('*.html'))
+          require(pages, 'Build produced no HTML pages')
+          for page in pages:
+              head = Head()
+              head.feed(page.read_text())
+              if not production:
+                  require({'noindex', 'nofollow'} <= head.robots, f'Preview is indexable: {page}')
+
+          robots_path = dist / 'robots.txt'
+          require(robots_path.is_file(), 'Missing dist/robots.txt')
+          robots = robots_path.read_text()
+          agents, rules, groups = [], [], []
+          for line in robots.splitlines() + ['User-agent: __end__']:
+              line = line.split('#', 1)[0].strip()
+              if ':' not in line:
+                  continue
+              key, value = (part.strip() for part in line.split(':', 1))
+              key = key.lower()
+              if key == 'user-agent':
+                  if rules:
+                      groups.append((agents, rules))
+                      agents, rules = [], []
+                  agents.append(value.lower())
+              elif key in ('allow', 'disallow'):
+                  rules.append((key, value))
+          blocks_all = any('*' in agents and ('disallow', '/') in rules for agents, rules in groups)
+          if production:
+              require(not blocks_all, 'Production robots.txt blocks all crawling')
+          else:
+              require(blocks_all, 'Preview robots.txt must disallow / for *')
+              require(all(('disallow', '/') in rules and not any(k == 'allow' and v for k, v in rules)
+                          for _, rules in groups), 'Preview robots.txt has a crawler exception')
+
+          sitemap_files = list(dist.rglob('sitemap*.xml'))
+          page_urls, site_hosts = [], set()
+          for sitemap in sitemap_files:
+              root = ET.parse(sitemap).getroot()
+              for loc in root.findall('.//{*}loc'):
+                  url = (loc.text or '').strip()
+                  require(urlsplit(url).scheme in ('http', 'https'), f'Invalid sitemap URL: {url}')
+                  require(route_exists(url), f'Sitemap target missing from dist: {url}')
+                  site_hosts.add(urlsplit(url).netloc.lower())
+                  if root.tag.split('}')[-1] == 'urlset':
+                      page_urls.append(url)
+          if production and not Path('mirror').is_dir():
+              require(page_urls, 'Production sitemap contains no page URLs')
+          if not production:
+              require(not page_urls, 'Preview sitemap exposes page URLs')
+
+          redirects_path = Path('redirects.csv')
+          if redirects_path.is_file():
+              with redirects_path.open(newline='') as handle:
+                  rows = [row for row in csv.reader(handle, strict=True) if row]
+              sources, targets = set(), []
+              for row in rows:
+                  require(2 <= len(row) <= 7, f'Invalid redirect column count: {row}')
+                  source, target = (value.strip() for value in row[:2])
+                  source_url = urlsplit('https://' + source)
+                  require('://' not in source and source_url.hostname and '/' in source
+                          and not source_url.query and not source_url.fragment,
+                          f'Invalid redirect source: {source}')
+                  require(source not in sources, f'Duplicate redirect source: {source}')
+                  sources.add(source)
+                  site_hosts.add(source_url.netloc.lower())
+                  require(target and (target.startswith('/') or urlsplit(target).scheme in ('http', 'https')),
+                          f'Invalid redirect target: {target}')
+                  require(len(row) < 3 or row[2].strip() in ('', '301', '302', '307', '308'),
+                          f'Invalid redirect status: {row}')
+                  require(all(v.strip() in ('', 'TRUE', 'FALSE') for v in row[3:]),
+                          f'Invalid redirect boolean: {row}')
+                  targets.append(target)
+              for target in targets:
+                  if not urlsplit(target).netloc or urlsplit(target).netloc.lower() in site_hosts:
+                      require(route_exists(target), f'Redirect target missing from dist: {target}')
+          print(f'Checked {len(pages)} HTML pages, {len(page_urls)} sitemap URLs; SITE_ENV={os.environ["SITE_ENV"]}')
+          PY
+      - name: Audit production build
+        if: inputs.unlighthouse && matrix.site-env == 'production'
+        run: |
+          python3 -m http.server 4321 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/astro-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          ready=false
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:4321/ > /dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" != true ]]; then
+            cat "$RUNNER_TEMP/astro-server.log"
+            exit 1
+          fi
+          npx --yes unlighthouse-ci@0.20.0 --site http://127.0.0.1:4321 --budget "$BUDGET"
