@@ -72,7 +72,15 @@ jobs:
         run: vendor/bin/pint --test
       - name: Verify Pest 5
         run: |
-          composer show pestphp/pest --format=json | php -r '$pest = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR); if (!preg_match("/^v?5\\./", $pest["versions"][0] ?? "")) { fwrite(STDERR, "The caller must install Pest 5\n"); exit(1); }'
+          php <<'PHP'
+          <?php
+          require 'vendor/autoload.php';
+          $version = Composer\InstalledVersions::getVersion('pestphp/pest');
+          if (!preg_match('/^v?5\./', $version ?? '')) {
+              fwrite(STDERR, "The caller must install Pest 5\n");
+              exit(1);
+          }
+          PHP
       - name: Resolve Node version file
         id: node
         run: |
@@ -111,7 +119,7 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           ready=false
-          for attempt in {1..30}; do
+          for _ in {1..30}; do
             if curl --fail --silent "$APP_URL/" > /dev/null; then
               ready=true
               break
