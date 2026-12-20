@@ -52,7 +52,9 @@ jobs:
 | `unlighthouse` | boolean | `true` | Run the production audit. `false` skips only the audit. |
 | `working-directory` | string | `'.'` | Site directory relative to the caller repository root. |
 
-The workflow uses the site's `.nvmrc`, then the caller repository root's `.nvmrc`, then `node-version`. It installs pnpm 12, restores the pnpm cache, installs with `--frozen-lockfile`, and runs `pnpm build` separately with `SITE_ENV=preview` and `SITE_ENV=production`.
+The workflow uses the site's `.nvmrc`, then the caller repository root's `.nvmrc`, then `node-version`. It installs the pnpm version declared in the site's `package.json` `packageManager` field, falling back to pnpm 12 when no pnpm declaration exists. The manifest is resolved under `working-directory`. It restores the pnpm cache, installs with `--frozen-lockfile`, and runs `pnpm build` separately with `SITE_ENV=preview` and `SITE_ENV=production`.
+
+Sites SHOULD pin `packageManager` to `pnpm@<exact>` in `package.json` so local development and CI use the same version. Both workflows leave the action's `version` input empty when this field declares pnpm, allowing [pnpm/action-setup](https://github.com/pnpm/action-setup/tree/v6.1.1#inputs) to use the caller's pin without a conflicting version input.
 
 The caller must commit `package.json`, `pnpm-lock.yaml`, and preferably `.nvmrc` containing `24`. Its `build` script must emit `dist/`. No secret or production service is needed to build the fixture.
 
@@ -73,7 +75,7 @@ The production audit serves `dist/` on port 4321 and runs `unlighthouse-ci@0.20.
 | `php-version` | string | `'8.4'` | PHP 8.4 or newer, compatible with the caller's lockfile. |
 | `unlighthouse` | boolean | `true` | Run the production audit. `false` skips only the audit. |
 
-The workflow installs PHP dependencies, runs `composer audit` and `vendor/bin/pint --test`, verifies Pest major version 5, builds frontend assets, and runs `vendor/bin/pest`. Node comes from the caller's `.nvmrc`, falling back to 24; pnpm uses major version 12.
+The workflow installs PHP dependencies, runs `composer audit` and `vendor/bin/pint --test`, verifies Pest major version 5, builds frontend assets, and runs `vendor/bin/pest`. Node comes from the caller's `.nvmrc`, falling back to 24; pnpm uses the root `package.json` `packageManager` pin, falling back to major version 12 when no pnpm declaration exists. Sites SHOULD pin `packageManager` to `pnpm@<exact>`.
 
 ### Template integration contract
 

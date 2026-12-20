@@ -6,6 +6,7 @@ Initial release target: **v0.1.0**. No release tag has been published yet.
 
 ### Fixed
 
+- Honor the caller's pnpm `packageManager` pin in Astro and Statamic CI, resolving Astro's manifest under `working-directory` and falling back to pnpm 12 only when no pnpm declaration exists.
 - Align Astro redirect validation with astro-kit's Bulk Redirects contract: require absolute HTTP(S) targets, validate source URLs and normalized duplicates, and reject self-redirects and conflicting query flags while retaining same-site `dist/` checks.
 
 ### Added

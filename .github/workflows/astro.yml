@@ -53,10 +53,25 @@ jobs:
           elif [[ -f "$GITHUB_WORKSPACE/.nvmrc" ]]; then
             echo 'file=.nvmrc' >> "$GITHUB_OUTPUT"
           fi
+      - name: Resolve pnpm version
+        id: pnpm
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          manifest = Path('package.json')
+          package = json.loads(manifest.read_text()) if manifest.exists() else {}
+          manager = package.get('packageManager', '')
+          version = '' if isinstance(manager, str) and manager.startswith('pnpm@') else '12'
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print(f'version={version}', file=output)
+          PY
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: '12'
+          version: ${{ steps.pnpm.outputs.version }}
           package_json_file: ${{ inputs.working-directory }}/package.json
           run_install: false
       - name: Set up Node
