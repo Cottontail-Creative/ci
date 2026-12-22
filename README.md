@@ -19,8 +19,9 @@ permissions:
 
 jobs:
   ci:
-    uses: Cottontail-Creative/ci/.github/workflows/astro.yml@v0.2.0
+    uses: Cottontail-Creative/ci/.github/workflows/astro.yml@v1.0.0
     with:
+      unlighthouse: false
       budget: 90
 ```
 
@@ -29,12 +30,13 @@ For a Statamic site, use the same triggers and permissions with this job:
 ```yaml
 jobs:
   ci:
-    uses: Cottontail-Creative/ci/.github/workflows/statamic.yml@v0.2.0
+    uses: Cottontail-Creative/ci/.github/workflows/statamic.yml@v1.0.0
     with:
+      unlighthouse: false
       budget: 90
 ```
 
-Sites pin an exact release tag, as shown with `v0.1.0` above. There is no floating `v0` tag, and published tags never move. With the shared Renovate preset installed, sites receive reviewable workflow-version updates:
+Sites pin an exact release tag, as shown with `v1.0.0` above. There is no floating `v0` tag, and published tags never move. With the shared Renovate preset installed, sites receive reviewable workflow-version updates:
 
 ```json
 {
@@ -42,6 +44,8 @@ Sites pin an exact release tag, as shown with `v0.1.0` above. There is no floati
   "extends": ["github>Cottontail-Creative/renovate-config"]
 }
 ```
+
+Sites in this workspace set `unlighthouse: false` and run Lighthouse by hand per the workspace’s `docs/testing.md`. The optional audit input remains available.
 
 ## Astro inputs
 
@@ -103,7 +107,7 @@ actionlint .github/workflows/*.yml
 
 This checks workflow structure, expressions, and embedded shell where ShellCheck is available. It does not execute the reusable workflows. Both consumer templates must run the candidate workflow revision before a release; see [RELEASING.md](RELEASING.md).
 
-### Workers redirects (ci v0.2.0, prepared)
+### Workers redirects
 
 With astro-kit 0.2.0, every environment, including mirrors, must emit
 `dist/_redirects` when `redirects.csv` exists (even when empty).
@@ -129,4 +133,4 @@ to exist; subpath rules without suffix preservation also retain exact checks.
 Run the embedded Astro checker fixture tests with Node 24 available:
 `python3 -m unittest discover -s tests -v`.
 This is a structural check, not a second implementation of the kit's mapper.
-Tagging and hosted consumer validation remain pending; see RELEASING.md.
+See RELEASING.md for release validation.

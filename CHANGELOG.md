@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.0.0 — 2026-12-22
+
+- 1.0.0 marks the post-pilot stable contract.
+
 ### Fixed
 
 - Allow exact slashless-to-slash 301 redirects to their built directory index while retaining all other Astro redirect shadow checks.
