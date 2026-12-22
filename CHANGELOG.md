@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Allow exact slashless-to-slash 301 redirects to their built directory index while retaining all other Astro redirect shadow checks.
+
 - Validate local Astro splat destinations and dynamic-only CSV targets as nonempty directory prefixes, allowing uploads without an index while retaining exact-target checks.
 
 ## 0.2.0 - 2026-12-20

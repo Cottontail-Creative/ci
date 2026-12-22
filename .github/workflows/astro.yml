@@ -284,6 +284,24 @@ jobs:
                       return path.startswith(prefix) or path.rstrip('/') == prefix.rstrip('/')
                   return path.rstrip('/') == source.rstrip('/')
 
+              def slash_redirect_page(source, page):
+                  target, status = rules[source]
+                  # Exempt only this directory index, never another file sharing its route.
+                  if (source.endswith('/') or '*' in source or ':' in source
+                          or target != source + '/' or status != '301'):
+                      return False
+                  index = dist / unquote(source).lstrip('/') / 'index.html'
+                  if not index.is_file() or not index.resolve().is_relative_to(dist) or page != index:
+                      return False
+                  return any(record['source'] == source and not record['subpath']
+                             and record['status'] == '301'
+                             and urlsplit(record['target']).path == source + '/'
+                             and not urlsplit(record['target']).query
+                             and not urlsplit(record['target']).fragment
+                             and record['targetHost'].removeprefix('www.') ==
+                                 record['sourceHost'].removeprefix('www.')
+                             for record in records)
+
               class Refresh(HTMLParser):
                   def __init__(self):
                       super().__init__()
@@ -304,7 +322,8 @@ jobs:
                   path = '/' + page.relative_to(dist).as_posix()
                   paths = {path, re.sub(r'\.html?$', '', path, flags=re.I),
                            re.sub(r'/index\.html?$', '/', path, flags=re.I)}
-                  require(not any(matches(source, candidate) for source in rules for candidate in paths),
+                  require(not any(matches(source, candidate) and not slash_redirect_page(source, page)
+                                  for source in rules for candidate in paths),
                           f'HTML page shadows redirect source: {page}')
                   refresh = Refresh()
                   refresh.feed(text)

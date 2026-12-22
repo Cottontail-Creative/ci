@@ -111,6 +111,13 @@ CI structurally compares expanded CSV sources and statuses, rejects extra or
 duplicate rules, and enforces 2,000 static rules, 100 dynamic rules, and 1,000
 characters per line. It rejects `public/_redirects`, HTML at redirect sources
 (including wildcard sources), and meta refreshes pointing at redirect targets.
+An exact 301 from a slashless source to precisely source + `/` may coexist
+with its built `dist/<path>/index.html`. Both CSV and emitted rule must describe
+that mapping: no subpath matching, query, fragment, or external destination
+(apex/www aliases count as same-site). Only that directory index is exempt;
+other HTML files, wildcard shadows, reverse-slash rules, and other statuses
+retain shadow protection. Meta-refresh and exact self-redirect checks remain.
+
 Local exact destinations must resolve to a file, directory index, or flat HTML page.
 Local emitted `:splat` targets require a directory prefix containing at least one
 file (including nested files), without requiring an index. The same check applies

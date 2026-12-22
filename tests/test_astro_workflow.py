@@ -16,7 +16,7 @@ SCRIPT = textwrap.dedent(WORKFLOW.read_text().split(
 class RedirectFixtures(unittest.TestCase):
     def check(self, source="/old/", target="/uploads/", flags="TRUE,FALSE,TRUE,TRUE",
               rules="/old/* /uploads/:splat 301", files=("uploads/2026/photo.jpg",),
-              error=None, directories=()):
+              error=None, directories=(), status='301'):
         for mode in ("unset", "preview", "production"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -36,7 +36,7 @@ class RedirectFixtures(unittest.TestCase):
                     path.write_text(f"<html><head>{head}</head></html>" if name.endswith(".html") else "image")
                 (dist / "_redirects").write_text(rules + "\n")
                 (root / "redirects.csv").write_text(
-                    f"example.com{source},https://example.com{target},301,{flags}\n")
+                    f"example.com{source},https://example.com{target},{status},{flags}\n")
                 env = dict(os.environ)
                 env.pop("SITE_ENV", None)
                 if mode != "unset":
@@ -79,6 +79,52 @@ class RedirectFixtures(unittest.TestCase):
         self.check(source="/old", target="/uploads",
                    rules="/old /uploads 301\n/old/* /uploads/:splat 301",
                    error="Redirect target missing")
+
+    def slash(self, **overrides):
+        args = dict(source="/contact", target="/contact/", flags="TRUE,FALSE,FALSE,FALSE",
+                    rules="/contact /contact/ 301", files=("contact/index.html",))
+        args.update(overrides)
+        self.check(**args)
+
+    def test_slash_directory_301(self):
+        self.slash()
+
+    def test_slash_wrong_status(self):
+        self.slash(status="302", rules="/contact /contact/ 302",
+                   error="HTML page shadows redirect source")
+
+    def test_slash_missing_directory(self):
+        self.slash(files=(), error="Redirect target missing")
+
+    def test_slash_flat_html_is_still_shadow(self):
+        self.slash(files=("contact.html", "contact/index.html"),
+                   error="HTML page shadows redirect source")
+
+    def test_slash_different_target_is_shadow(self):
+        self.slash(target="/other/", rules="/contact /other/ 301",
+                   files=("contact/index.html", "other/index.html"),
+                   error="HTML page shadows redirect source")
+
+    def test_slash_query_is_not_exception(self):
+        self.slash(target="/contact/?x=1", flags="FALSE,FALSE,FALSE,FALSE",
+                   rules="/contact /contact/?x=1 301",
+                   error="HTML page shadows redirect source")
+
+    def test_slash_csv_mismatch_is_not_exception(self):
+        self.slash(target="/other/", error="HTML page shadows redirect source")
+
+    def test_slash_wildcard_is_still_shadow(self):
+        self.slash(source="/contact/", target="/other/",
+                   flags="TRUE,FALSE,TRUE,FALSE", rules="/contact/* /other/ 301",
+                   error="HTML page shadows redirect source")
+
+    def test_reverse_slash_is_still_shadow(self):
+        self.slash(source="/contact/", target="/contact", rules="/contact/ /contact 301",
+                   error="HTML page shadows redirect source")
+
+    def test_exact_self_redirect_still_fails(self):
+        self.slash(target="/contact", rules="/contact /contact 301",
+                   error="source and target would redirect to the same URL path")
 
     def test_real_shadow(self):
         self.check(files=("uploads/photo.jpg", "old/index.html"),
