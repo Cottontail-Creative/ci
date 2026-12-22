@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Validate local Astro splat destinations and dynamic-only CSV targets as nonempty directory prefixes, allowing uploads without an index while retaining exact-target checks.
+
 ## 0.2.0 - 2026-12-20
 
 - Verify astro-kit Workers redirects in every Astro environment and mirror build: require generated output, compare CSV sources/statuses, enforce uniqueness and Workers limits, and retain destination checks with explicit splat handling.

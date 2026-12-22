@@ -95,7 +95,7 @@ The production audit runs `unlighthouse-ci@0.20.0` against the local site on por
 
 Third-party actions are pinned to full commit SHAs with version comments. Update the SHA and comment together after checking the upstream release.
 
-The repository's `lint.yml` runs actionlint **1.7.12** on every push and pull request, and supports manual dispatch. It downloads the pinned Linux release and verifies its recorded SHA256. It lints all workflows, including itself. For a local check with the same actionlint release installed:
+The repository's `lint.yml` runs actionlint **1.7.12** on every push and pull request, and supports manual dispatch. It downloads the pinned Linux release and verifies its recorded SHA256. It lints all workflows, including itself, and runs the embedded Astro checker fixture tests with Node 24 and Python 3. For a local check with the same actionlint release installed:
 
 ```sh
 actionlint .github/workflows/*.yml
@@ -111,7 +111,15 @@ CI structurally compares expanded CSV sources and statuses, rejects extra or
 duplicate rules, and enforces 2,000 static rules, 100 dynamic rules, and 1,000
 characters per line. It rejects `public/_redirects`, HTML at redirect sources
 (including wildcard sources), and meta refreshes pointing at redirect targets.
-Local destinations must exist; emitted `:splat` destinations are skipped with
-an explicit log note while the CSV destination prefix still must exist.
+Local exact destinations must resolve to a file, directory index, or flat HTML page.
+Local emitted `:splat` targets require a directory prefix containing at least one
+file (including nested files), without requiring an index. The same check applies
+to CSV targets only when subpath matching and path-suffix preservation are TRUE
+and the source ends in / (so no exact rule is emitted). Missing or empty prefixes
+fail. Sources without a trailing slash still require their additional exact target
+to exist; subpath rules without suffix preservation also retain exact checks.
+
+Run the embedded Astro checker fixture tests with Node 24 available:
+`python3 -m unittest discover -s tests -v`.
 This is a structural check, not a second implementation of the kit's mapper.
 Tagging and hosted consumer validation remain pending; see RELEASING.md.

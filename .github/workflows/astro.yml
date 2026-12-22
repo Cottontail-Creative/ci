@@ -117,6 +117,13 @@ jobs:
               require(base.is_relative_to(dist), f'Route escapes dist: {url}')
               return any(p.is_file() for p in (base, base / 'index.html', Path(str(base) + '.html')))
 
+          def prefix_exists(url):
+              path = unquote(urlsplit(url).path).lstrip('/')
+              base = (dist / path).resolve()
+              require(base.is_relative_to(dist), f'Route escapes dist: {url}')
+              return base.is_dir() and any(p.is_file() and p.resolve().is_relative_to(dist)
+                                           for p in base.rglob('*'))
+
           class Head(HTMLParser):
               def __init__(self):
                   super().__init__()
@@ -238,7 +245,7 @@ jobs:
             require(!(from.host === to.host && from.pathname === to.pathname && !to.search && !to.hash),
               fail('source and target would redirect to the same URL path'));
             return { sourceHost: from.host, source: from.pathname, subpath: flags[2] === 'TRUE',
-              status: status || '301', targetHost: to.host, target: to.href };
+              preserveSuffix: flags[3] === 'TRUE', status: status || '301', targetHost: to.host, target: to.href };
           });
           process.stdout.write(JSON.stringify(records));
           '''], input=json.dumps(rows), text=True, stdout=subprocess.PIPE, check=True)
@@ -308,13 +315,19 @@ jobs:
                               f'Meta refresh points at redirect target: {page}')
               for target, _ in rules.values():
                   if ':splat' in target:
-                      print(f'Skipping dynamic destination existence check: {target} (:splat)')
+                      if target.startswith('/'):
+                          require(prefix_exists(target.split(':splat', 1)[0]),
+                                  f'Redirect target prefix missing or empty in dist: {target}')
                   elif target.startswith('/'):
                       require(route_exists(target), f'Redirect target missing from dist: {target}')
               site_hosts.update(record['sourceHost'] for record in records)
               for record in records:
                   if record['targetHost'] in site_hosts:
-                      require(route_exists(record['target']), f'Redirect target missing from dist: {record["target"]}')
+                      # Only a trailing-slash source emits no additional exact rule.
+                      dynamic_only = (record['subpath'] and record['preserveSuffix']
+                                      and record['source'].endswith('/'))
+                      exists = prefix_exists if dynamic_only else route_exists
+                      require(exists(record['target']), f'Redirect target missing from dist: {record["target"]}')
           print(f'Checked {len(pages)} HTML pages, {len(page_urls)} sitemap URLs; SITE_ENV={os.environ.get("SITE_ENV", "unset")}')
           PY
       - name: Audit production build
